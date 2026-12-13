@@ -1,0 +1,9 @@
+sample,outcome,successes,eligible,rate
+Numeric finish only,Pole to win,173,309,0.5598705501618123
+Numeric finish only,Top 3 to podium,669,929,0.7201291711517761
+Numeric finish only,Top 10 to top-10 finish,2568,2973,0.863773965691221
+Numeric finish only,Top 10 to points,2533,2973,0.8520013454423142
+All positive grid positions,Pole to win,173,340,0.5088235294117647
+All positive grid positions,Top 3 to podium,669,1018,0.6571709233791748
+All positive grid positions,Top 10 to top-10 finish,2568,3394,0.7566293459045375
+All positive grid positions,Top 10 to points,2533,3394,0.7463170300530347

@@ -1,0 +1,177 @@
+---
+title: "Starting Grid Position and Race Outcomes in Formula 1 (2008-2024)"
+author: "Yu Renhan"
+output:
+  html_document:
+    toc: true
+    code_folding: hide
+---
+
+This COMP2501 project examines the relationship between actual starting grid position and race outcomes, and how the relationship varies across circuits. Each observation is a driver in one Grand Prix.
+
+```{r setup, include=FALSE}
+library(dplyr)
+library(ggplot2)
+library(readr)
+
+knitr::opts_chunk$set(message = FALSE, fig.align = "center", out.width = "100%")
+data_path <- "data/race-entries-2008-2024.csv"
+if (!file.exists(data_path)) {
+  stop("Run Rscript scripts/prepare-data.R before rendering this report.")
+}
+entries <- read_csv(data_path, show_col_types = FALSE)
+grid_entries <- entries |> filter(grid > 0)
+ranked_entries <- grid_entries |> filter(finish_position > 0)
+
+overall_correlation <- cor(ranked_entries$grid, ranked_entries$finish_position)
+overall_races <- n_distinct(entries$race_id)
+overall_circuits <- n_distinct(entries$circuit)
+
+dir.create("figures", showWarnings = FALSE)
+dir.create("results", showWarnings = FALSE)
+
+paper <- "#FBFCFD"
+ink <- "#142A3D"
+teal <- "#00776F"
+slate <- "#526C84"
+
+portfolio_theme <- theme_minimal(base_size = 12) +
+  theme(
+    plot.background = element_rect(fill = paper, colour = NA),
+    plot.title = element_text(face = "bold", size = 17, colour = ink),
+    plot.subtitle = element_text(colour = slate, margin = margin(b = 12)),
+    plot.caption = element_text(hjust = 0, colour = slate, margin = margin(t = 12)),
+    plot.title.position = "plot",
+    plot.caption.position = "plot",
+    plot.margin = margin(18, 22, 14, 20),
+    axis.text = element_text(colour = ink),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.y = element_blank()
+  )
+```
+
+## Data and methods
+
+The project joins Ergast race results, race schedules and circuit names. It covers `r overall_races` Grands Prix across `r overall_circuits` circuits. The grid variable records the actual starting position. Qualifying ranks are recorded separately in the source.
+
+The original correlation uses only records with a positive grid number and a numeric finishing position. It retains `r format(nrow(ranked_entries), big.mark = ",")` records out of `r format(nrow(entries), big.mark = ",")` driver-race entries. The outcome-rate comparison uses both that restricted sample and all records with a positive grid number. An entry without a numeric finishing position cannot count as a win, podium or top-ten finish in the second sample. Points are measured separately using the recorded race points.
+
+## Overall association
+
+Pearson's correlation between grid and finish positions is **`r sprintf("%.3f", overall_correlation)`** in the restricted sample. Lower numbers represent better positions on both axes, so a positive correlation indicates that drivers who start closer to the front tend to finish closer to the front.
+
+## Outcome rates and sample selection
+
+```{r outcome-rates}
+summarise_outcomes <- function(sample, sample_label) {
+  sample |>
+    summarise(
+      eligible_pole = sum(grid == 1),
+      eligible_top3 = sum(grid <= 3),
+      eligible_top10 = sum(grid <= 10),
+      wins = sum(grid == 1 & finish_position == 1, na.rm = TRUE),
+      podiums = sum(grid <= 3 & between(finish_position, 1, 3), na.rm = TRUE),
+      top10 = sum(grid <= 10 & between(finish_position, 1, 10), na.rm = TRUE),
+      points_finishes = sum(grid <= 10 & points > 0)
+    ) |>
+    reframe(
+      sample = sample_label,
+      outcome = c(
+        "Pole to win", "Top 3 to podium", "Top 10 to top-10 finish", "Top 10 to points"
+      ),
+      successes = c(wins, podiums, top10, points_finishes),
+      eligible = c(eligible_pole, eligible_top3, eligible_top10, eligible_top10),
+      rate = successes / eligible
+    )
+}
+
+ranked_label <- "Numeric finish only"
+all_grid_label <- "All positive grid positions"
+rates <- bind_rows(
+  summarise_outcomes(ranked_entries, ranked_label),
+  summarise_outcomes(grid_entries, all_grid_label)
+)
+write_csv(rates, "results/outcome-rates.csv")
+
+rate_plot <- rates |>
+  mutate(outcome = factor(outcome, levels = rev(unique(outcome)))) |>
+  ggplot(aes(rate, outcome, colour = sample, group = sample)) +
+  geom_point(size = 3.5, position = position_dodge(width = 0.42)) +
+  geom_text(
+    aes(label = sprintf("%.1f%%", 100 * rate)),
+    position = position_dodge(width = 0.42), hjust = -0.35, size = 3.6,
+    show.legend = FALSE
+  ) +
+  scale_colour_manual(
+    values = setNames(c(teal, slate), c(all_grid_label, ranked_label)),
+    breaks = c(all_grid_label, ranked_label)
+  ) +
+  scale_x_continuous(
+    limits = c(0.40, 0.99), breaks = seq(0.40, 0.90, 0.10),
+    labels = scales::label_percent(accuracy = 1), expand = expansion(mult = c(0, 0))
+  ) +
+  labs(
+    title = "Estimated outcome rates depend on who is counted",
+    subtitle = "Formula 1 Grands Prix, 2008-2024",
+    x = "Share of eligible grid entries", y = NULL, colour = NULL,
+    caption = "Source: Ergast Motor Racing Data. Eligible counts are in results/outcome-rates.csv."
+  ) +
+  portfolio_theme +
+  theme(legend.position = "top")
+
+ggsave("figures/outcome-rates.png", rate_plot, width = 9, height = 4.6, dpi = 160)
+knitr::include_graphics("figures/outcome-rates.png")
+```
+
+Restricting the sample to numeric finishes changes the pole-to-win estimate from 173 of 340 grid entries (50.9%) to 173 of 309 (56.0%). The numerator stays the same. The underlying question changes from winning among all pole grid entries to winning among pole grid entries with a recorded numeric finish.
+
+## How the association varies by circuit
+
+```{r circuit-analysis}
+circuit_stats <- ranked_entries |>
+  group_by(circuit) |>
+  summarise(
+    races = n_distinct(race_id),
+    entries = n(),
+    pearson_r = cor(grid, finish_position),
+    .groups = "drop"
+  ) |>
+  arrange(desc(pearson_r), circuit)
+write_csv(circuit_stats, "results/circuit-correlations.csv")
+
+write_csv(tibble(
+  races = overall_races,
+  circuits = overall_circuits,
+  source_entries = nrow(entries),
+  positive_grid_entries = nrow(grid_entries),
+  ranked_entries = nrow(ranked_entries),
+  pearson_r = overall_correlation
+), "results/overall-summary.csv")
+
+circuit_plot <- circuit_stats |>
+  filter(races >= 5) |>
+  mutate(
+    label = sprintf("%s (%d)", circuit, races),
+    label = reorder(label, pearson_r)
+  ) |>
+  ggplot(aes(pearson_r, label)) +
+  geom_vline(xintercept = overall_correlation, linetype = "dashed", colour = slate) +
+  geom_point(colour = teal, size = 3.2) +
+  scale_x_continuous(breaks = seq(0.60, 0.85, 0.05)) +
+  labs(
+    title = "The grid-to-finish correlation varies by circuit",
+    subtitle = "Circuits with at least five races. Race counts are in parentheses.",
+    x = "Pearson correlation", y = NULL,
+    caption = "Source: Ergast Motor Racing Data. The dashed line marks the overall correlation."
+  ) +
+  portfolio_theme
+
+ggsave("figures/circuit-correlations.png", circuit_plot, width = 10, height = 7.3, dpi = 160)
+knitr::include_graphics("figures/circuit-correlations.png")
+```
+
+Shanghai has a correlation of 0.817 across 13 races. Mugello has a higher estimate of 0.894, based on 12 retained entries from one race. The figure uses a five-race display threshold to give one-off events less prominence. The full table includes every circuit.
+
+## Limitations
+
+Car performance, driver skill, grid penalties, weather and strategy may contribute to the observed relationships. Entries without a positive grid number, including grid values coded as zero, fall outside both rate denominators. Numeric-finish selection may differ across circuits. These descriptive comparisons leave the causal effect of starting position, overtaking difficulty and performance on unseen races open.
